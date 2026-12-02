@@ -1,0 +1,12 @@
+# Jetson (JetPack 7, Python 3.12): torch comes from the CUDA wheel index or an existing install, see setup.sh
+opencv-python-headless<4.12
+pillow>=10
+pyyaml
+requests
+scipy
+psutil
+py-cpuinfo
+ultralytics-thop
+polars
+matplotlib
+gradio>=4.44,<6
