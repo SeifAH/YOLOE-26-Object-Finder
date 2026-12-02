@@ -47,28 +47,37 @@ JS_MASK_ALL = """() => {
 }"""
 
 
-def _total(n: int) -> str:
-    return f"Total objects detected: {n}" if n else "No objects found. Try a lower confidence threshold."
+def _total(n: int, dropped: int = 0) -> str:
+    if n:
+        return f"Total objects detected: {n}"
+    if dropped:
+        return f"No objects found ({dropped} flat belt patch(es) ignored, see below)."
+    return "No objects found. Try a lower confidence threshold."
 
 
-def run(image_path, conf, min_area, max_area, size, label_style, show_type, progress=gr.Progress()):
+def run(image_path, conf, min_area, max_area, size, min_contrast, label_style, show_type, progress=gr.Progress()):
     if not image_path:
         raise gr.Error("Please upload an image first.")
     progress(0.0, desc="Starting...")
     s = Settings(min_conf=conf, min_area=min_area / 100, max_area=max_area / 100, size=int(size),
-                 label_style=label_style)
+                 min_contrast=min_contrast / 100, label_style=label_style)
     res = PIPE.run(Image.open(image_path), s, progress=lambda frac, desc: progress(frac, desc=desc))
     progress(1.0, desc="Saving results...")
     img, js = res.save(Path(image_path).stem)
     mode = (f"preview {res.image.width} x {res.image.height} px (press **Show high quality** for full size)"
             if res.is_preview else f"full size {res.image.width} x {res.image.height} px")
-    info = ("**Timings (s):** " + " · ".join(f"{k} {v}" for k, v in res.timings.items() if k != "input_px")
-            + f" · model input {res.timings.get('input_px')} px\n\nShown: {mode}. Saved to `{img}`")
+    dropped = res.timings.get("dropped_low_contrast", 0)
+    info = ("**Timings (s):** " + " · ".join(f"{k} {v}" for k, v in res.timings.items()
+                                            if k not in ("input_px", "dropped_low_contrast"))
+            + f" · model input {res.timings.get('input_px')} px"
+            + (f"\n\nRemoved {dropped} flat patch(es) that do not stand out from their surroundings "
+               f"(Settings > Min contrast)." if dropped else "")
+            + f"\n\nShown: {mode}. Saved to `{img}`")
     ids = [o["id"] for o in res.objects]
     choices = [(object_label(o, _area(res), show_type), o["id"]) for o in res.objects]
     state = {"res": res, "hq": not res.is_preview, "json": str(js), "info": info}
     view = viewer_html(res.image, res.view_objects, res.masks, label_style=label_style)
-    return (view, _total(len(ids)), gr.update(value=bool(ids), interactive=bool(ids)),
+    return (view, _total(len(ids), dropped), gr.update(value=bool(ids), interactive=bool(ids)),
             gr.update(choices=choices, value=ids), info, [str(img), str(js)], state,
             gr.update(interactive=res.is_preview and bool(ids)))
 
@@ -133,6 +142,10 @@ with gr.Blocks(title="YOLOE-26 Object Finder", css=CSS) as demo:
                 min_area = gr.Slider(0.05, 5, 0.2, step=0.05, label="Min object size (% of image)")
                 max_area = gr.Slider(1, 80, 25, step=1, label="Max object size (% of image)",
                                      info="Bigger regions are treated as background")
+                min_contrast = gr.Slider(0, 30, 6, step=1, label="Min contrast to surroundings (%)",
+                                         info="Drops 'objects' that do not stand out from what lies around them "
+                                              "(e.g. darker patches of the belt). % of an object's pixels that "
+                                              "must differ by > 8 grey levels. 0 = off")
                 size = gr.Slider(0, 2048, 0, step=32, label="Model input size (long side, px)",
                                  info="0 = auto: image long side, max 1376 (a 1.5 m belt image at ~1.1 mm/px). "
                                       "Larger finds smaller items, slower")
@@ -154,7 +167,7 @@ with gr.Blocks(title="YOLOE-26 Object Finder", css=CSS) as demo:
     out_files = gr.File(label="Results: annotated image (all objects; preview JPEG or full-size PNG) and JSON",
                         file_count="multiple")
 
-    btn.click(run, [inp, conf, min_area, max_area, size, label_style, show_type],
+    btn.click(run, [inp, conf, min_area, max_area, size, min_contrast, label_style, show_type],
               [view, total, mask_all, obj_list, info, out_files, state, hq_btn])
     hq_btn.click(high_quality, [state, label_style], [view, out_files, info, state, hq_btn]).then(
         None, None, None, js=JS_SELECT)

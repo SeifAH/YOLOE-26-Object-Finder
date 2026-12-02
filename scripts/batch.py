@@ -1,6 +1,6 @@
 """Run the YOLOE-26m object finder on every image in a folder; write annotated images + CSV summaries.
 
-    python scripts/batch.py <folder> [--out DIR] [--conf 0.1] [--size 0] [--hq]
+    python scripts/batch.py <folder> [--out DIR] [--conf 0.1] [--size 0] [--hq] [--min-contrast 6]
 
 Output (default: outputs/batch_<timestamp>/):
     annotated/<image>_preview.jpg   annotated preview per input (long side 1600 px; --hq: <image>.png full size)
@@ -29,6 +29,8 @@ def main() -> None:
     ap.add_argument("--conf", type=float, default=0.1, help="YOLOE confidence threshold")
     ap.add_argument("--size", type=int, default=0, help="model input size, long side px (0 = auto)")
     ap.add_argument("--hq", action="store_true", help="annotated images at full size (PNG) instead of previews")
+    ap.add_argument("--min-contrast", type=float, default=6.0,
+                    help="drop objects with < this %% of pixels > 8 levels off their surroundings (0 = off)")
     args = ap.parse_args()
 
     folder = args.folder.expanduser().resolve()
@@ -38,7 +40,8 @@ def main() -> None:
 
     out = (args.out or OUTPUT_DIR / f"batch_{datetime.now():%Y%m%d-%H%M%S}").resolve()
     (out / "annotated").mkdir(parents=True, exist_ok=True)
-    s = Settings(min_conf=args.conf, size=args.size, preview_px=0 if args.hq else Settings.preview_px)
+    s = Settings(min_conf=args.conf, size=args.size, preview_px=0 if args.hq else Settings.preview_px,
+                 min_contrast=args.min_contrast / 100)
     pipe = YoloePipeline()
 
     print(f"{len(images)} images from {folder}\nResults -> {out}\n", flush=True)
@@ -62,7 +65,8 @@ def main() -> None:
             x0, y0, x1, y1 = o["box"]
             obj_rows.append({"image": path.name, "id": o["id"], "score": o["score"], "x0": x0, "y0": y0,
                              "x1": x1, "y1": y1, "mask_area_px": o["mask_area"],
-                             "mask_area_pct": round(100 * o["mask_area"] / area, 3), "type_guess": o["type_guess"]})
+                             "mask_area_pct": round(100 * o["mask_area"] / area, 3), "contrast": o["contrast"],
+                             "type_guess": o["type_guess"]})
         print(f"[{n}/{len(images)}] {path.name}: {len(res.objects)} objects in {res.timings['total']} s", flush=True)
 
     with open(out / "summary.csv", "w", newline="", encoding="utf-8-sig") as f:  # utf-8-sig: opens cleanly in Excel
@@ -71,7 +75,7 @@ def main() -> None:
         w.writerows(rows)
     with open(out / "objects.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=["image", "id", "score", "x0", "y0", "x1", "y1", "mask_area_px",
-                                          "mask_area_pct", "type_guess"])
+                                          "mask_area_pct", "contrast", "type_guess"])
         w.writeheader()
         w.writerows(obj_rows)
 

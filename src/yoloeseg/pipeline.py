@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
 
+from .contrast import keep_contrasting
 from .filters_fast import find_objects   # = filters.find_objects (original), computed per bounding box
 from .visualize import draw
 
@@ -33,6 +34,8 @@ class Settings:
     max_overlap: float = 0.5       # skip a mask lying this much on objects already kept (duplicates, parts)
     size: int = 0                  # model input size (long side px); 0 = auto (image long side, max 1376)
     label_style: str = "auto"      # auto | full | number | none (numbers on the highlighted objects)
+    min_contrast: float = 0.06     # drop objects with < 6 % of pixels > 8 levels off their surroundings (flat
+                                   # belt patches); 0 = off. See contrast.py
     preview_px: int = 1600         # long side of the drawn/displayed image; 0 = full size. Counting is unaffected:
                                    # the filter always runs on full-resolution masks; JSON is in full-size pixels
 
@@ -197,21 +200,32 @@ class YoloePipeline:
 
         masks, scores, names = self._engine.run(image, s.min_conf, s.size, report=on_step, timings=timings)
 
-        report("filter", "Step 2/2 · Removing background and duplicates, drawing...")
+        report("filter", "Step 2/2 · Removing background, duplicates and flat patches, drawing...")
         t = time.perf_counter()
         # the ORIGINAL Owl-Segment-only filter rules (identical output, see filters_fast.py); type guess per mask
         found = find_objects(masks, scores, s.min_area, s.max_area, s.max_overlap)
+        timings["filter"] = time.perf_counter() - t
+        t = time.perf_counter()
+        contrast_of = {}
+        if s.min_contrast > 0:          # drop flat background patches that do not stand out (contrast.py)
+            n_before = len(found)
+            found, values = keep_contrasting(np.asarray(image), found, s.min_contrast)
+            contrast_of = {id(m): c for (m, _, _), c in zip(found, values)}
+            timings["dropped_low_contrast"] = n_before - len(found)
+        timings["contrast"] = time.perf_counter() - t
+        t = time.perf_counter()
         # find_objects returns masks[i] views: map each back to its type guess by the view's data address
         name_of = {masks[i].__array_interface__["data"][0]: n for i, n in enumerate(names)}
         band = max(h // 12, 1)  # reading order: row bands top-to-bottom, then left-to-right
         found.sort(key=lambda f: (int(f[1][1]) // band, float(f[1][0])))
         objects = [
             {"id": i + 1, "score": round(min(sc, 1.0), 4), "box": [round(float(v), 1) for v in box],
-             "mask_area": int(m.sum()), "type_guess": name_of.get(m.__array_interface__["data"][0], "")}
+             "mask_area": int(m.sum()), "type_guess": name_of.get(m.__array_interface__["data"][0], ""),
+             "contrast": round(contrast_of[id(m)], 3) if id(m) in contrast_of else None}
             for i, (m, box, sc) in enumerate(found)
         ]
         kept = np.stack([m for m, _, _ in found]) if found else None
-        timings["filter"] = time.perf_counter() - t
+        timings["filter"] += time.perf_counter() - t
 
         t = time.perf_counter()
         long = max(image.size)
@@ -237,9 +251,11 @@ def main() -> None:
     ap.add_argument("--conf", type=float, default=0.1, help="YOLOE confidence threshold")
     ap.add_argument("--size", type=int, default=0, help="model input size, long side px (0 = auto)")
     ap.add_argument("--hq", action="store_true", help="draw the annotated image at full size (PNG)")
+    ap.add_argument("--min-contrast", type=float, default=6.0, help="min contrast to surroundings in %% (0 = off)")
     args = ap.parse_args()
     res = YoloePipeline().run(Image.open(args.image), Settings(min_conf=args.conf, size=args.size,
-                                                               preview_px=0 if args.hq else Settings.preview_px))
+                                                               preview_px=0 if args.hq else Settings.preview_px,
+                                                               min_contrast=args.min_contrast / 100))
     png, js = res.save(args.image.stem)
     print(f"Objects : {len(res.objects)}")
     print("Timings :", res.timings)

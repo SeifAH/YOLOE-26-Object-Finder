@@ -26,6 +26,24 @@ The app uses `filters_fast.py`, which applies the same rules but looks at each m
 
 Objects are numbered in reading order (row bands top to bottom, then left to right).
 
+## 3a. Contrast check (`contrast.py`)
+
+On the 30 Nov recording YOLOE reported a flat patch of the belt as an object: a slightly darker, worn rectangle (~130 × 60 mm, only ~2–3 grey levels darker than the belt, soft edges) that passes the camera on every belt revolution, so almost every empty image got one false object (images 2, 3, 4 and 10, scores 0.27–0.57). Real objects stand out from the belt around them: brighter, coloured, printed, or with highlights and edges, even black bottles.
+
+For every object kept by the filters: the surroundings are a ring around its mask (15 % of the object's larger side, at least 20 px) without other objects' pixels; their median colour is the local background. **contrast** = fraction of the object's pixels differing from it by more than 8 grey levels (max over R, G, B). Objects below *Min contrast* (default 6 %) are dropped; the value is saved per object (`contrast` in JSON/CSV). Computed on every 4th pixel in x and y (exact values, no interpolation), ~0.03 s per image.
+
+Measured on two recordings (30 Nov: 10 images; 23 Nov: 2 images with flat black plastic pieces; 92 detections):
+
+| | pixels > 8 levels off | pixels > 20 levels off |
+|---|---|---|
+| belt patch (5 detections) | 0.3–1.6 % | 0.0 % |
+| flat black plastic pieces, 23 Nov (4) | 24.6–69 % | 0.0–2.4 % |
+| all other real objects (83) | 26–99 % | 5.9–99 % |
+
+A first version counted pixels > 20 levels off with a 1 % minimum: it removed the belt patch but also flat black pieces, which are only a few grey levels darker than the belt (0.0–0.1 %). At 8 levels both groups are far apart; 6 % lies about 4× from each side. Edge strength along the outline also separates them (patch 1.4–2.0 × the belt texture, objects ≥ 2.5 ×) but with a smaller margin, so it is not used.
+
+With the check: 30 Nov 0 objects on the empty images, 14 / 31 / 23 / 11 on images 6–9 (unchanged); 23 Nov 4 + 4 (unchanged). Limit: an object with almost exactly the belt's colour and no texture would still be dropped; set *Min contrast* to 0 to see everything YOLOE finds.
+
 ## 3b. Preview and high quality
 
 Finding the objects on a 1.5 m belt image takes ~0.3 s; drawing the highlights on the full 11-megapixel image and saving it as PNG took ~10 s. So the image is drawn at **preview size** (long side 1600 px, about 0.9 mm per pixel for a belt image) and saved as JPEG; the masks are shrunk for display only, each inside its bounding box. The filter, the object count and the JSON are always computed on the full-resolution masks, so preview and high quality give the same objects (checked: 83 objects on the 7 test images in both modes).
